@@ -1,4 +1,5 @@
-# GitHub-hosted Intel macOS 15 runner, no user files or secrets as input.
+# GitHub-hosted standard ARM Xcode 27 runner cross-compiling Intel; no user files or secrets.
+# Exact upstream release compiler metadata: Xcode 27.3 (27C47), macOS SDK 27.3 (26C57).
 name: Asky v0.4.8 Intel source build
 on:
   workflow_dispatch:
@@ -6,10 +7,10 @@ permissions:
   contents: read
 jobs:
   source-build:
-    runs-on: macos-15-intel
-    timeout-minutes: 35
+    runs-on: xcode-27
+    timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,11 +19,13 @@ jobs:
           persist-credentials: false
       - name: Verify toolchain
         run: |
-          test "$(uname -m)" = x86_64
+          test "$(uname -m)" = arm64
           test "$(git rev-parse HEAD)" = 8adec4354919a5f676bc8966e928f4c0049aa8a8
           xcodebuild -version
           xcrun swift --version
-          xcrun --sdk macosx --show-sdk-version
+          test "$(xcrun --sdk macosx --show-sdk-version)" = 27.3
+          test "$(xcodebuild -version | sed -n '1p')" = 'Xcode 27.3'
+          test "$(xcodebuild -version | sed -n '2p')" = 'Build version 27C47'
           if ! command -v xcodegen; then
             XG="$RUNNER_TEMP/xcodegen.artifactbundle.zip"
             curl --fail --location --retry 2 --max-time 120 'https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.artifactbundle.zip' -o "$XG"
@@ -31,493 +34,30 @@ jobs:
             echo "$RUNNER_TEMP/xcodegen/xcodegen.artifactbundle/xcodegen-2.49.1-macosx/bin" >> "$GITHUB_PATH"
             rm "$XG"
           fi
-      - name: Apply one equivalent expression type-check compatibility patch
+      - name: Verify SDK27.3 cross-compiles Intel for macOS14
         run: |
           set -euo pipefail
-          git apply --check <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ScreenshotCore/ScreenshotScrollStitcher.swift
-          +++ b/Packages/KulaCore/Sources/ScreenshotCore/ScreenshotScrollStitcher.swift
-          @@ -617,14 +617,17 @@
-                               while i < overlap {
-                                   let cOff = (activeTop + i) * bands
-                                   let pOff = (activeTop + i + dy) * bands
-          -                        diffSum += abs(pProf[pOff] - cProf[cOff])
-          -                            + abs(pProf[pOff + 1] - cProf[cOff + 1])
-          -                            + abs(pProf[pOff + 2] - cProf[cOff + 2])
-          -                            + abs(pProf[pOff + 3] - cProf[cOff + 3])
-          -                            + abs(pProf[pOff + 4] - cProf[cOff + 4])
-          -                            + abs(pProf[pOff + 5] - cProf[cOff + 5])
-          -                            + abs(pProf[pOff + 6] - cProf[cOff + 6])
-          -                            + abs(pProf[pOff + 7] - cProf[cOff + 7])
-          +                        // Preserve the original left-associated Float addition order.
-          +                        // Separate the eight band differences to bound compiler type checking.
-          +                        var rowDifference: Float = abs(pProf[pOff] - cProf[cOff])
-          +                        rowDifference += abs(pProf[pOff + 1] - cProf[cOff + 1])
-          +                        rowDifference += abs(pProf[pOff + 2] - cProf[cOff + 2])
-          +                        rowDifference += abs(pProf[pOff + 3] - cProf[cOff + 3])
-          +                        rowDifference += abs(pProf[pOff + 4] - cProf[cOff + 4])
-          +                        rowDifference += abs(pProf[pOff + 5] - cProf[cOff + 5])
-          +                        rowDifference += abs(pProf[pOff + 6] - cProf[cOff + 6])
-          +                        rowDifference += abs(pProf[pOff + 7] - cProf[cOff + 7])
-          +                        diffSum += rowDifference
-                                   rowCount += 1
-                                   i += rowStep
-                               }
-          PATCH
-          git apply <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ScreenshotCore/ScreenshotScrollStitcher.swift
-          +++ b/Packages/KulaCore/Sources/ScreenshotCore/ScreenshotScrollStitcher.swift
-          @@ -617,14 +617,17 @@
-                               while i < overlap {
-                                   let cOff = (activeTop + i) * bands
-                                   let pOff = (activeTop + i + dy) * bands
-          -                        diffSum += abs(pProf[pOff] - cProf[cOff])
-          -                            + abs(pProf[pOff + 1] - cProf[cOff + 1])
-          -                            + abs(pProf[pOff + 2] - cProf[cOff + 2])
-          -                            + abs(pProf[pOff + 3] - cProf[cOff + 3])
-          -                            + abs(pProf[pOff + 4] - cProf[cOff + 4])
-          -                            + abs(pProf[pOff + 5] - cProf[cOff + 5])
-          -                            + abs(pProf[pOff + 6] - cProf[cOff + 6])
-          -                            + abs(pProf[pOff + 7] - cProf[cOff + 7])
-          +                        // Preserve the original left-associated Float addition order.
-          +                        // Separate the eight band differences to bound compiler type checking.
-          +                        var rowDifference: Float = abs(pProf[pOff] - cProf[cOff])
-          +                        rowDifference += abs(pProf[pOff + 1] - cProf[cOff + 1])
-          +                        rowDifference += abs(pProf[pOff + 2] - cProf[cOff + 2])
-          +                        rowDifference += abs(pProf[pOff + 3] - cProf[cOff + 3])
-          +                        rowDifference += abs(pProf[pOff + 4] - cProf[cOff + 4])
-          +                        rowDifference += abs(pProf[pOff + 5] - cProf[cOff + 5])
-          +                        rowDifference += abs(pProf[pOff + 6] - cProf[cOff + 6])
-          +                        rowDifference += abs(pProf[pOff + 7] - cProf[cOff + 7])
-          +                        diffSum += rowDifference
-                                   rowCount += 1
-                                   i += rowStep
-                               }
-          PATCH
-          git diff --check
-          git diff --stat
-      - name: Apply explicit OAuth timeout result type compatibility patch
-        run: |
-          set -euo pipefail
-          git apply --check <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
-          @@ -78,7 +78,7 @@
-                   let token_endpoint_auth_methods_supported: [String]?
-               }
-           
-          -    private struct Client: Decodable {
-          +    private struct Client: Decodable, Sendable {
-                   let client_id: String
-                   let client_secret: String?
-                   let token_endpoint_auth_method: String?
-          @@ -269,9 +269,11 @@
-                   let verifier = try Self.random(), state = try Self.random()
-                   let callback = try OAuthLoopback(state: state, issuer: metadata.issuer)
-                   defer { callback.close() }
-          -        let (client, code, redirect, scope) = try await withTimeout(timeout) { [self] in
-          -            let redirect = try await callback.start()
-          -            let client = try await client(server, metadata: metadata, redirect: redirect)
-          +        // Make the generic timeout result and client method explicit for compiler inference.
-          +        let (client, code, redirect, scope): (Client, String, URL, String?) =
-          +            try await withTimeout(timeout) { [self] () async throws -> (Client, String, URL, String?) in
-          +            let redirect: URL = try await callback.start()
-          +            let client: Client = try await self.client(server, metadata: metadata, redirect: redirect)
-                       var params = ["response_type": "code", "client_id": client.client_id, "redirect_uri": redirect.absoluteString,
-                                     "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URL,
-                                     "code_challenge_method": "S256", "state": state, "resource": resource.absoluteString]
-          PATCH
-          git apply <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
-          @@ -78,7 +78,7 @@
-                   let token_endpoint_auth_methods_supported: [String]?
-               }
-           
-          -    private struct Client: Decodable {
-          +    private struct Client: Decodable, Sendable {
-                   let client_id: String
-                   let client_secret: String?
-                   let token_endpoint_auth_method: String?
-          @@ -269,9 +269,11 @@
-                   let verifier = try Self.random(), state = try Self.random()
-                   let callback = try OAuthLoopback(state: state, issuer: metadata.issuer)
-                   defer { callback.close() }
-          -        let (client, code, redirect, scope) = try await withTimeout(timeout) { [self] in
-          -            let redirect = try await callback.start()
-          -            let client = try await client(server, metadata: metadata, redirect: redirect)
-          +        // Make the generic timeout result and client method explicit for compiler inference.
-          +        let (client, code, redirect, scope): (Client, String, URL, String?) =
-          +            try await withTimeout(timeout) { [self] () async throws -> (Client, String, URL, String?) in
-          +            let redirect: URL = try await callback.start()
-          +            let client: Client = try await self.client(server, metadata: metadata, redirect: redirect)
-                       var params = ["response_type": "code", "client_id": client.client_id, "redirect_uri": redirect.absoluteString,
-                                     "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URL,
-                                     "code_challenge_method": "S256", "state": state, "resource": resource.absoluteString]
-          PATCH
-          git diff --check
-          git diff --stat
-      - name: Preserve task-local permission gating without actor macro diagnostic
-        run: |
-          set -euo pipefail
-          git apply --check <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
-          @@ -73,10 +73,16 @@
-               public var canRequest: Bool { self == .notDetermined || self == .writeOnly }
-           }
-           
-          +/// Same task-local value and default as @TaskLocal, without the older compiler macro's actor-isolation diagnostic.
-          +enum PermissionPromptContext {
-          +    static let prompts = TaskLocal<Bool>(wrappedValue: true)
-          +    static var allowPrompts: Bool { prompts.get() }
-          +}
-          +
-           /// Native permission operations live alongside ToolService, never in the model runtime.
-           @MainActor
-           public enum SystemPermissions {
-          -    @TaskLocal nonisolated static var allowPrompts = true
-          +    nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
-               private static let events = EKEventStore()
-               private static let contacts = CNContactStore()
-               private static var pending: [SystemPermission: Task<PermissionState, Error>] = [:]
-          --- a/Packages/KulaCore/Sources/ToolService/ToolService.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/ToolService.swift
-          @@ -252,7 +252,7 @@
-                           let authorizeFn = self.authorize
-                           do {
-                               try await withTimeout(authorizeTimeout) {
-          -                        try await SystemPermissions.$allowPrompts.withValue(!backgroundRead) {
-          +                        try await PermissionPromptContext.prompts.withValue(!backgroundRead) {
-                                       try await authorizeFn(source, origin)
-                                   }
-                               }
-          PATCH
-          git apply <<'PATCH'
-          --- a/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
-          @@ -73,10 +73,16 @@
-               public var canRequest: Bool { self == .notDetermined || self == .writeOnly }
-           }
-           
-          +/// Same task-local value and default as @TaskLocal, without the older compiler macro's actor-isolation diagnostic.
-          +enum PermissionPromptContext {
-          +    static let prompts = TaskLocal<Bool>(wrappedValue: true)
-          +    static var allowPrompts: Bool { prompts.get() }
-          +}
-          +
-           /// Native permission operations live alongside ToolService, never in the model runtime.
-           @MainActor
-           public enum SystemPermissions {
-          -    @TaskLocal nonisolated static var allowPrompts = true
-          +    nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
-               private static let events = EKEventStore()
-               private static let contacts = CNContactStore()
-               private static var pending: [SystemPermission: Task<PermissionState, Error>] = [:]
-          --- a/Packages/KulaCore/Sources/ToolService/ToolService.swift
-          +++ b/Packages/KulaCore/Sources/ToolService/ToolService.swift
-          @@ -252,7 +252,7 @@
-                           let authorizeFn = self.authorize
-                           do {
-                               try await withTimeout(authorizeTimeout) {
-          -                        try await SystemPermissions.$allowPrompts.withValue(!backgroundRead) {
-          +                        try await PermissionPromptContext.prompts.withValue(!backgroundRead) {
-                                       try await authorizeFn(source, origin)
-                                   }
-                               }
-          PATCH
-          git diff --check
-          git diff --stat
-      - name: Verify task-local prompt context inheritance and isolation
-        run: |
-          xcrun swift - <<'SWIFT'
-          enum PermissionPromptContext {
-              static let prompts = TaskLocal<Bool>(wrappedValue: true)
-              static var allowPrompts: Bool { prompts.get() }
+          cat > "$RUNNER_TEMP/IntelSDKProbe.swift" <<'SWIFT'
+          import AppKit
+          @MainActor func verifyMenuAPI(_ item: NSMenuItem) {
+              if #available(macOS 27.0, *) { item.preferredImageVisibility = .hidden }
           }
-          @MainActor enum SystemPermissions {
-              nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
-              static func authorizedCheck() -> Bool { allowPrompts }
-          }
-          precondition(SystemPermissions.allowPrompts)
-          await PermissionPromptContext.prompts.withValue(false) {
-              precondition(!SystemPermissions.allowPrompts)
-              let child = await Task { SystemPermissions.authorizedCheck() }.value
-              precondition(!child)
-              let detached = await Task.detached { SystemPermissions.allowPrompts }.value
-              precondition(detached)
-              PermissionPromptContext.prompts.withValue(true) { precondition(SystemPermissions.allowPrompts) }
-              precondition(!SystemPermissions.allowPrompts)
-          }
-          precondition(SystemPermissions.allowPrompts)
-          await withTaskGroup(of: Bool.self) { group in
-              for i in 0..<100 {
-                  group.addTask {
-                      let expected = i % 2 == 0
-                      return await PermissionPromptContext.prompts.withValue(expected) {
-                          await Task.yield()
-                          let own = SystemPermissions.allowPrompts
-                          let child = await Task { await SystemPermissions.authorizedCheck() }.value
-                          return own == expected && child == expected
-                      }
-                  }
-              }
-              for await result in group { precondition(result) }
-          }
-          precondition(SystemPermissions.allowPrompts)
-          print("PASS prompt inheritance, detached independence, nested restoration, 100 concurrent contexts")
+          print("Intel SDK27.3 cross-compile probe")
           SWIFT
-      - name: Isolate native MapKit cancellation to MainActor
-        run: |
-          set -euo pipefail
-          git apply --check <<'PATCH'
-          --- a/Packages/KulaCore/Sources/Adapters/MapTools.swift
-          +++ b/Packages/KulaCore/Sources/Adapters/MapTools.swift
-          @@ -41,19 +41,32 @@
-               func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate
-           }
-           
-          +/// Keep non-Sendable MapKit request objects and their cancellation on the MainActor.
-          +@MainActor
-          +private final class MapRequestCancellation {
-          +    private let action: @MainActor () -> Void
-          +    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-          +    nonisolated func request() {
-          +        Task { @MainActor in self.action() }
-          +    }
-          +}
-          +
-           /// Only the native ToolService adapters access MapKit. No implicit current-location lookup.
-           struct NativeMapClient: MapClient {
-               @MainActor func search(_ query: String, limit: Int) async throws -> [MapPlace] {
-                   let request = MKLocalSearch.Request()
-                   request.naturalLanguageQuery = query
-                   let search = MKLocalSearch(request: request)
-          +        let cancellation = MapRequestCancellation { search.cancel() }
-                   return try await withTaskCancellationHandler {
-          +            try Task.checkCancellation()
-                       let response = try await search.start()
-          +            try Task.checkCancellation()
-                       return response.mapItems.prefix(limit).map {
-                           MapPlace(name: $0.name ?? query, address: $0.placemark.title ?? "",
-                                    latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)
-                       }
-          -        } onCancel: { search.cancel() }
-          +        } onCancel: { cancellation.request() }
-               }
-           
-               @MainActor func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate {
-          @@ -66,13 +79,16 @@
-                   request.departureDate = departure
-                   request.arrivalDate = arrival
-                   let directions = MKDirections(request: request)
-          +        let cancellation = MapRequestCancellation { directions.cancel() }
-                   return try await withTaskCancellationHandler {
-          +            try Task.checkCancellation()
-                       let response = try await directions.calculateETA()
-          +            try Task.checkCancellation()
-                       guard response.transportType == request.transportType else {
-                           throw ToolError(.unavailable, CoreLocalization.text("该交通方式暂无可用路线时间"))
-                       }
-                       return MapEstimate(seconds: response.expectedTravelTime, meters: response.distance)
-          -        } onCancel: { directions.cancel() }
-          +        } onCancel: { cancellation.request() }
-               }
-           }
-           
-          PATCH
-          git apply <<'PATCH'
-          --- a/Packages/KulaCore/Sources/Adapters/MapTools.swift
-          +++ b/Packages/KulaCore/Sources/Adapters/MapTools.swift
-          @@ -41,19 +41,32 @@
-               func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate
-           }
-           
-          +/// Keep non-Sendable MapKit request objects and their cancellation on the MainActor.
-          +@MainActor
-          +private final class MapRequestCancellation {
-          +    private let action: @MainActor () -> Void
-          +    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-          +    nonisolated func request() {
-          +        Task { @MainActor in self.action() }
-          +    }
-          +}
-          +
-           /// Only the native ToolService adapters access MapKit. No implicit current-location lookup.
-           struct NativeMapClient: MapClient {
-               @MainActor func search(_ query: String, limit: Int) async throws -> [MapPlace] {
-                   let request = MKLocalSearch.Request()
-                   request.naturalLanguageQuery = query
-                   let search = MKLocalSearch(request: request)
-          +        let cancellation = MapRequestCancellation { search.cancel() }
-                   return try await withTaskCancellationHandler {
-          +            try Task.checkCancellation()
-                       let response = try await search.start()
-          +            try Task.checkCancellation()
-                       return response.mapItems.prefix(limit).map {
-                           MapPlace(name: $0.name ?? query, address: $0.placemark.title ?? "",
-                                    latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)
-                       }
-          -        } onCancel: { search.cancel() }
-          +        } onCancel: { cancellation.request() }
-               }
-           
-               @MainActor func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate {
-          @@ -66,13 +79,16 @@
-                   request.departureDate = departure
-                   request.arrivalDate = arrival
-                   let directions = MKDirections(request: request)
-          +        let cancellation = MapRequestCancellation { directions.cancel() }
-                   return try await withTaskCancellationHandler {
-          +            try Task.checkCancellation()
-                       let response = try await directions.calculateETA()
-          +            try Task.checkCancellation()
-                       guard response.transportType == request.transportType else {
-                           throw ToolError(.unavailable, CoreLocalization.text("该交通方式暂无可用路线时间"))
-                       }
-                       return MapEstimate(seconds: response.expectedTravelTime, meters: response.distance)
-          -        } onCancel: { directions.cancel() }
-          +        } onCancel: { cancellation.request() }
-               }
-           }
-           
-          PATCH
-          git diff --check
-          git diff --stat
-      - name: Verify local cancellation holder under strict Swift concurrency
-        run: |
-          xcrun swift -swift-version 6 -strict-concurrency=complete - <<'SWIFT'
-          @MainActor final class MapRequestCancellation {
-              private let action: @MainActor () -> Void
-              init(_ action: @escaping @MainActor () -> Void) { self.action = action }
-              nonisolated func request() { Task { @MainActor in self.action() } }
-          }
-          @MainActor final class SyntheticMapRequest {
-              var started = false
-              var canceled = false
-              private var waiter: CheckedContinuation<Int, Error>?
-              private var startWaiter: CheckedContinuation<Void, Never>?
-              func start() async throws -> Int {
-                  started = true
-                  startWaiter?.resume(); startWaiter = nil
-                  return try await withCheckedThrowingContinuation { waiter = $0 }
-              }
-              func waitUntilStarted() async {
-                  if started { return }
-                  await withCheckedContinuation { startWaiter = $0 }
-              }
-              func cancel() {
-                  canceled = true
-                  waiter?.resume(throwing: CancellationError()); waiter = nil
-              }
-              func finish() { waiter?.resume(returning: 42); waiter = nil }
-          }
-          @MainActor func run(_ request: SyntheticMapRequest) async throws -> Int {
-              let cancellation = MapRequestCancellation { request.cancel() }
-              return try await withTaskCancellationHandler {
-                  try Task.checkCancellation()
-                  let response = try await request.start()
-                  try Task.checkCancellation()
-                  return response
-              } onCancel: { cancellation.request() }
-          }
-          let req = SyntheticMapRequest()
-          let work = Task { @MainActor in try await run(req) }
-          await req.waitUntilStarted()
-          work.cancel()
-          do { _ = try await work.value; fatalError("cancellation returned success") }
-          catch is CancellationError {}
-          precondition(req.canceled)
-          let success = SyntheticMapRequest()
-          let task = Task { @MainActor in try await run(success) }
-          await success.waitUntilStarted()
-          success.finish()
-          let successfulValue = try await task.value
-          precondition(successfulValue == 42)
-          let before = SyntheticMapRequest()
-          let pre = Task { @MainActor in try await run(before) }
-          pre.cancel()
-          do { _ = try await pre.value; fatalError("pre-cancel should not succeed") }
-          catch is CancellationError {}
-          precondition(!before.started)
-          print("PASS cancellation forwarded; success preserved; pre-cancel prevented start")
-          SWIFT
-      - name: Split screenshot pin area calculation without changing bounds
-        run: |
-          set -euo pipefail
-          git apply --check <<'PATCH'
-          --- a/App/Sources/Screenshot/ScreenshotPinWindow.swift
-          +++ b/App/Sources/Screenshot/ScreenshotPinWindow.swift
-          @@ -313,7 +313,10 @@
-                   let edgeLimit = 8190 / max(w, h)
-                   let areaLimit = sqrt(33_554_432 / w / h)
-                   var limit = min(4, edgeLimit, areaLimit)
-          -        if (ceil(w * limit) + 2) * (ceil(h * limit) + 2) > 33_554_432 {
-          +        let roundedWidth: CGFloat = ceil(w * limit) + 2
-          +        let roundedHeight: CGFloat = ceil(h * limit) + 2
-          +        let roundedArea: CGFloat = roundedWidth * roundedHeight
-          +        if roundedArea > 33_554_432 {
-                       limit *= 0.998
-                   }
-                   return limit
-          PATCH
-          git apply <<'PATCH'
-          --- a/App/Sources/Screenshot/ScreenshotPinWindow.swift
-          +++ b/App/Sources/Screenshot/ScreenshotPinWindow.swift
-          @@ -313,7 +313,10 @@
-                   let edgeLimit = 8190 / max(w, h)
-                   let areaLimit = sqrt(33_554_432 / w / h)
-                   var limit = min(4, edgeLimit, areaLimit)
-          -        if (ceil(w * limit) + 2) * (ceil(h * limit) + 2) > 33_554_432 {
-          +        let roundedWidth: CGFloat = ceil(w * limit) + 2
-          +        let roundedHeight: CGFloat = ceil(h * limit) + 2
-          +        let roundedArea: CGFloat = roundedWidth * roundedHeight
-          +        if roundedArea > 33_554_432 {
-                       limit *= 0.998
-                   }
-                   return limit
-          PATCH
-          git diff --check
-          git diff --stat
-      - name: Verify screenshot pin zoom boundaries bit-for-bit
-        run: |
-          xcrun swift -swift-version 6 -strict-concurrency=complete - <<'SWIFT'
-          import Foundation
-          let ceiling: (CGFloat) -> CGFloat = { ceil($0) }
-          func original(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
-              let edgeLimit: CGFloat = 8190 / max(w, h)
-              let areaLimit: CGFloat = sqrt(33_554_432 / w / h)
-              var limit: CGFloat = min(4, edgeLimit, areaLimit)
-              if (ceiling(w * limit) + CGFloat(2)) * (ceiling(h * limit) + CGFloat(2)) > CGFloat(33_554_432) { limit *= 0.998 }
-              return limit
-          }
-          func patched(_ w: CGFloat, _ h: CGFloat) -> CGFloat {
-              let edgeLimit: CGFloat = 8190 / max(w, h)
-              let areaLimit: CGFloat = sqrt(33_554_432 / w / h)
-              var limit: CGFloat = min(4, edgeLimit, areaLimit)
-              let roundedWidth: CGFloat = ceil(w * limit) + 2
-              let roundedHeight: CGFloat = ceil(h * limit) + 2
-              let roundedArea: CGFloat = roundedWidth * roundedHeight
-              if roundedArea > 33_554_432 { limit *= 0.998 }
-              return limit
-          }
-          for i in 1...10000 {
-              let w = CGFloat((i * 37) % 18000 + 1) / 1.3
-              let h = CGFloat((i * 79) % 16000 + 1) / 1.9
-              precondition(Double(original(w, h)).bitPattern == Double(patched(w, h)).bitPattern)
-          }
-          let edgeCases: [CGFloat] = [1, 0.1, 8190, 8190.5, 8192, 4096, 5792, 5792.1, 1e6, 0.0001]
-          for w in edgeCases { for h in edgeCases { precondition(Double(original(w, h)).bitPattern == Double(patched(w, h)).bitPattern) } }
-          print("PASS 10,100 bit-identical zoom limits with texture area and edge boundary cases")
-          SWIFT
+          xcrun --sdk macosx swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -target x86_64-apple-macosx14.0 "$RUNNER_TEMP/IntelSDKProbe.swift" -o "$RUNNER_TEMP/IntelSDKProbe"
+          test "$(lipo -archs "$RUNNER_TEMP/IntelSDKProbe")" = x86_64
+          xcrun vtool -show-build "$RUNNER_TEMP/IntelSDKProbe"
+          xcrun vtool -show-build "$RUNNER_TEMP/IntelSDKProbe" | grep -E 'minos[[:space:]]+14\.0'
+          rm "$RUNNER_TEMP/IntelSDKProbe.swift" "$RUNNER_TEMP/IntelSDKProbe"
       - name: Build original Debug source (x86_64)
         run: |
           set -euo pipefail
+          test -z "$(git status --porcelain)"
           xcodegen generate
           xcodebuild -project Asky.xcodeproj -scheme Asky -configuration Debug \
-            -destination 'platform=macOS,arch=x86_64' \
+            -destination 'generic/platform=macOS' \
             -derivedDataPath "$RUNNER_TEMP/AskyIntelDerivedData" \
-            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES MACOSX_DEPLOYMENT_TARGET=14.0 \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=NO EXCLUDED_ARCHS= MACOSX_DEPLOYMENT_TARGET=14.0 \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
             build
       - name: Verify architecture and local-test signature
@@ -536,6 +76,9 @@ jobs:
           test "$(lipo -archs "$XPC/Contents/MacOS/AskyPluginRuntime")" = x86_64
           codesign --force --sign - --timestamp=none --options runtime --entitlements PluginService/Runtime.entitlements "$XPC"
           test "$(lipo -archs "$APP/Contents/MacOS/Asky")" = x86_64
+          xcrun vtool -show-build "$APP/Contents/MacOS/Asky"
+          xcrun vtool -show-build "$APP/Contents/MacOS/Asky" | grep -E 'minos[[:space:]]+14\.0'
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")" = '14.0' 
           codesign --force --sign - --timestamp=none --options runtime --entitlements App/Asky.entitlements "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/Asky-v0.4.8-Intel-source-test.zip"
