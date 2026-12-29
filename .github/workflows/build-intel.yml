@@ -1,0 +1,61 @@
+# GitHub-hosted Intel macOS 15 runner, no user files or secrets as input.
+name: Asky v0.4.8 Intel source build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-build:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Niall-Young/Asky
+          ref: 8adec4354919a5f676bc8966e928f4c0049aa8a8
+          persist-credentials: false
+      - name: Verify toolchain
+        run: |
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = 8adec4354919a5f676bc8966e928f4c0049aa8a8
+          xcodebuild -version
+          xcrun swift --version
+          xcrun --sdk macosx --show-sdk-version
+          command -v xcodegen || brew install xcodegen
+      - name: Build original Debug source (x86_64)
+        run: |
+          set -euo pipefail
+          xcodegen generate
+          xcodebuild -project Asky.xcodeproj -scheme Asky -configuration Debug \
+            -destination 'platform=macOS,arch=x86_64' \
+            -derivedDataPath "$RUNNER_TEMP/AskyIntelDerivedData" \
+            ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES MACOSX_DEPLOYMENT_TARGET=14.0 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= \
+            build
+      - name: Verify architecture and local-test signature
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/AskyIntelDerivedData/Build/Products/Debug/Asky.app"
+          test -d "$APP"
+          test -n "$(/usr/libexec/PlistBuddy -c 'Print :KHSourceRoot' "$APP/Contents/Info.plist")"
+          # Sign the locally compiled build without impersonating upstream's Developer ID.
+          # This is not Apple-notarized and must follow macOS's normal trust workflow.
+          for exe in asky-mcp asky-ocr; do
+            test "$(lipo -archs "$APP/Contents/MacOS/$exe")" = x86_64
+            codesign --force --sign - --timestamp=none --options runtime "$APP/Contents/MacOS/$exe"
+          done
+          XPC="$APP/Contents/XPCServices/AskyPluginRuntime.xpc"
+          test "$(lipo -archs "$XPC/Contents/MacOS/AskyPluginRuntime")" = x86_64
+          codesign --force --sign - --timestamp=none --options runtime --entitlements PluginService/Runtime.entitlements "$XPC"
+          test "$(lipo -archs "$APP/Contents/MacOS/Asky")" = x86_64
+          codesign --force --sign - --timestamp=none --options runtime --entitlements App/Asky.entitlements "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$RUNNER_TEMP/Asky-v0.4.8-Intel-source-test.zip"
+          shasum -a 256 "$RUNNER_TEMP/Asky-v0.4.8-Intel-source-test.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Asky-v0.4.8-Intel-source-test
+          path: ${{ runner.temp }}/Asky-v0.4.8-Intel-source-test.zip
+          retention-days: 1
