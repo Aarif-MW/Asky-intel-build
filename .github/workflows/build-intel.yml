@@ -267,6 +267,181 @@ jobs:
           precondition(SystemPermissions.allowPrompts)
           print("PASS prompt inheritance, detached independence, nested restoration, 100 concurrent contexts")
           SWIFT
+      - name: Isolate native MapKit cancellation to MainActor
+        run: |
+          set -euo pipefail
+          git apply --check <<'PATCH'
+          --- a/Packages/KulaCore/Sources/Adapters/MapTools.swift
+          +++ b/Packages/KulaCore/Sources/Adapters/MapTools.swift
+          @@ -41,19 +41,32 @@
+               func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate
+           }
+           
+          +/// Keep non-Sendable MapKit request objects and their cancellation on the MainActor.
+          +@MainActor
+          +private final class MapRequestCancellation {
+          +    private let action: @MainActor () -> Void
+          +    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+          +    nonisolated func request() {
+          +        Task { @MainActor in self.action() }
+          +    }
+          +}
+          +
+           /// Only the native ToolService adapters access MapKit. No implicit current-location lookup.
+           struct NativeMapClient: MapClient {
+               @MainActor func search(_ query: String, limit: Int) async throws -> [MapPlace] {
+                   let request = MKLocalSearch.Request()
+                   request.naturalLanguageQuery = query
+                   let search = MKLocalSearch(request: request)
+          +        let cancellation = MapRequestCancellation { search.cancel() }
+                   return try await withTaskCancellationHandler {
+          +            try Task.checkCancellation()
+                       let response = try await search.start()
+          +            try Task.checkCancellation()
+                       return response.mapItems.prefix(limit).map {
+                           MapPlace(name: $0.name ?? query, address: $0.placemark.title ?? "",
+                                    latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)
+                       }
+          -        } onCancel: { search.cancel() }
+          +        } onCancel: { cancellation.request() }
+               }
+           
+               @MainActor func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate {
+          @@ -66,13 +79,16 @@
+                   request.departureDate = departure
+                   request.arrivalDate = arrival
+                   let directions = MKDirections(request: request)
+          +        let cancellation = MapRequestCancellation { directions.cancel() }
+                   return try await withTaskCancellationHandler {
+          +            try Task.checkCancellation()
+                       let response = try await directions.calculateETA()
+          +            try Task.checkCancellation()
+                       guard response.transportType == request.transportType else {
+                           throw ToolError(.unavailable, CoreLocalization.text("该交通方式暂无可用路线时间"))
+                       }
+                       return MapEstimate(seconds: response.expectedTravelTime, meters: response.distance)
+          -        } onCancel: { directions.cancel() }
+          +        } onCancel: { cancellation.request() }
+               }
+           }
+           
+          PATCH
+          git apply <<'PATCH'
+          --- a/Packages/KulaCore/Sources/Adapters/MapTools.swift
+          +++ b/Packages/KulaCore/Sources/Adapters/MapTools.swift
+          @@ -41,19 +41,32 @@
+               func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate
+           }
+           
+          +/// Keep non-Sendable MapKit request objects and their cancellation on the MainActor.
+          +@MainActor
+          +private final class MapRequestCancellation {
+          +    private let action: @MainActor () -> Void
+          +    init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+          +    nonisolated func request() {
+          +        Task { @MainActor in self.action() }
+          +    }
+          +}
+          +
+           /// Only the native ToolService adapters access MapKit. No implicit current-location lookup.
+           struct NativeMapClient: MapClient {
+               @MainActor func search(_ query: String, limit: Int) async throws -> [MapPlace] {
+                   let request = MKLocalSearch.Request()
+                   request.naturalLanguageQuery = query
+                   let search = MKLocalSearch(request: request)
+          +        let cancellation = MapRequestCancellation { search.cancel() }
+                   return try await withTaskCancellationHandler {
+          +            try Task.checkCancellation()
+                       let response = try await search.start()
+          +            try Task.checkCancellation()
+                       return response.mapItems.prefix(limit).map {
+                           MapPlace(name: $0.name ?? query, address: $0.placemark.title ?? "",
+                                    latitude: $0.placemark.coordinate.latitude, longitude: $0.placemark.coordinate.longitude)
+                       }
+          -        } onCancel: { search.cancel() }
+          +        } onCancel: { cancellation.request() }
+               }
+           
+               @MainActor func estimate(from: MapPlace, to: MapPlace, mode: String, departure: Date?, arrival: Date?) async throws -> MapEstimate {
+          @@ -66,13 +79,16 @@
+                   request.departureDate = departure
+                   request.arrivalDate = arrival
+                   let directions = MKDirections(request: request)
+          +        let cancellation = MapRequestCancellation { directions.cancel() }
+                   return try await withTaskCancellationHandler {
+          +            try Task.checkCancellation()
+                       let response = try await directions.calculateETA()
+          +            try Task.checkCancellation()
+                       guard response.transportType == request.transportType else {
+                           throw ToolError(.unavailable, CoreLocalization.text("该交通方式暂无可用路线时间"))
+                       }
+                       return MapEstimate(seconds: response.expectedTravelTime, meters: response.distance)
+          -        } onCancel: { directions.cancel() }
+          +        } onCancel: { cancellation.request() }
+               }
+           }
+           
+          PATCH
+          git diff --check
+          git diff --stat
+      - name: Verify local cancellation holder under strict Swift concurrency
+        run: |
+          xcrun swift -swift-version 6 -strict-concurrency=complete - <<'SWIFT'
+          @MainActor final class MapRequestCancellation {
+              private let action: @MainActor () -> Void
+              init(_ action: @escaping @MainActor () -> Void) { self.action = action }
+              nonisolated func request() { Task { @MainActor in self.action() } }
+          }
+          @MainActor final class SyntheticMapRequest {
+              var started = false
+              var canceled = false
+              private var waiter: CheckedContinuation<Int, Error>?
+              private var startWaiter: CheckedContinuation<Void, Never>?
+              func start() async throws -> Int {
+                  started = true
+                  startWaiter?.resume(); startWaiter = nil
+                  return try await withCheckedThrowingContinuation { waiter = $0 }
+              }
+              func waitUntilStarted() async {
+                  if started { return }
+                  await withCheckedContinuation { startWaiter = $0 }
+              }
+              func cancel() {
+                  canceled = true
+                  waiter?.resume(throwing: CancellationError()); waiter = nil
+              }
+              func finish() { waiter?.resume(returning: 42); waiter = nil }
+          }
+          @MainActor func run(_ request: SyntheticMapRequest) async throws -> Int {
+              let cancellation = MapRequestCancellation { request.cancel() }
+              return try await withTaskCancellationHandler {
+                  try Task.checkCancellation()
+                  let response = try await request.start()
+                  try Task.checkCancellation()
+                  return response
+              } onCancel: { cancellation.request() }
+          }
+          let req = SyntheticMapRequest()
+          let work = Task { @MainActor in try await run(req) }
+          await req.waitUntilStarted()
+          work.cancel()
+          do { _ = try await work.value; fatalError("cancellation returned success") }
+          catch is CancellationError {}
+          precondition(req.canceled)
+          let success = SyntheticMapRequest()
+          let task = Task { @MainActor in try await run(success) }
+          await success.waitUntilStarted()
+          success.finish()
+          let successfulValue = try await task.value
+          precondition(successfulValue == 42)
+          let before = SyntheticMapRequest()
+          let pre = Task { @MainActor in try await run(before) }
+          pre.cancel()
+          do { _ = try await pre.value; fatalError("pre-cancel should not succeed") }
+          catch is CancellationError {}
+          precondition(!before.started)
+          print("PASS cancellation forwarded; success preserved; pre-cancel prevented start")
+          SWIFT
       - name: Build original Debug source (x86_64)
         run: |
           set -euo pipefail
