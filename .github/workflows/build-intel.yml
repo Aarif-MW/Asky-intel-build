@@ -157,6 +157,116 @@ jobs:
           PATCH
           git diff --check
           git diff --stat
+      - name: Preserve task-local permission gating without actor macro diagnostic
+        run: |
+          set -euo pipefail
+          git apply --check <<'PATCH'
+          --- a/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
+          @@ -73,10 +73,16 @@
+               public var canRequest: Bool { self == .notDetermined || self == .writeOnly }
+           }
+           
+          +/// Same task-local value and default as @TaskLocal, without the older compiler macro's actor-isolation diagnostic.
+          +enum PermissionPromptContext {
+          +    static let prompts = TaskLocal<Bool>(wrappedValue: true)
+          +    static var allowPrompts: Bool { prompts.get() }
+          +}
+          +
+           /// Native permission operations live alongside ToolService, never in the model runtime.
+           @MainActor
+           public enum SystemPermissions {
+          -    @TaskLocal nonisolated static var allowPrompts = true
+          +    nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
+               private static let events = EKEventStore()
+               private static let contacts = CNContactStore()
+               private static var pending: [SystemPermission: Task<PermissionState, Error>] = [:]
+          --- a/Packages/KulaCore/Sources/ToolService/ToolService.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/ToolService.swift
+          @@ -252,7 +252,7 @@
+                           let authorizeFn = self.authorize
+                           do {
+                               try await withTimeout(authorizeTimeout) {
+          -                        try await SystemPermissions.$allowPrompts.withValue(!backgroundRead) {
+          +                        try await PermissionPromptContext.prompts.withValue(!backgroundRead) {
+                                       try await authorizeFn(source, origin)
+                                   }
+                               }
+          PATCH
+          git apply <<'PATCH'
+          --- a/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/SystemPermissions.swift
+          @@ -73,10 +73,16 @@
+               public var canRequest: Bool { self == .notDetermined || self == .writeOnly }
+           }
+           
+          +/// Same task-local value and default as @TaskLocal, without the older compiler macro's actor-isolation diagnostic.
+          +enum PermissionPromptContext {
+          +    static let prompts = TaskLocal<Bool>(wrappedValue: true)
+          +    static var allowPrompts: Bool { prompts.get() }
+          +}
+          +
+           /// Native permission operations live alongside ToolService, never in the model runtime.
+           @MainActor
+           public enum SystemPermissions {
+          -    @TaskLocal nonisolated static var allowPrompts = true
+          +    nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
+               private static let events = EKEventStore()
+               private static let contacts = CNContactStore()
+               private static var pending: [SystemPermission: Task<PermissionState, Error>] = [:]
+          --- a/Packages/KulaCore/Sources/ToolService/ToolService.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/ToolService.swift
+          @@ -252,7 +252,7 @@
+                           let authorizeFn = self.authorize
+                           do {
+                               try await withTimeout(authorizeTimeout) {
+          -                        try await SystemPermissions.$allowPrompts.withValue(!backgroundRead) {
+          +                        try await PermissionPromptContext.prompts.withValue(!backgroundRead) {
+                                       try await authorizeFn(source, origin)
+                                   }
+                               }
+          PATCH
+          git diff --check
+          git diff --stat
+      - name: Verify task-local prompt context inheritance and isolation
+        run: |
+          xcrun swift - <<'SWIFT'
+          enum PermissionPromptContext {
+              static let prompts = TaskLocal<Bool>(wrappedValue: true)
+              static var allowPrompts: Bool { prompts.get() }
+          }
+          @MainActor enum SystemPermissions {
+              nonisolated static var allowPrompts: Bool { PermissionPromptContext.allowPrompts }
+              static func authorizedCheck() -> Bool { allowPrompts }
+          }
+          precondition(SystemPermissions.allowPrompts)
+          await PermissionPromptContext.prompts.withValue(false) {
+              precondition(!SystemPermissions.allowPrompts)
+              let child = await Task { SystemPermissions.authorizedCheck() }.value
+              precondition(!child)
+              let detached = await Task.detached { SystemPermissions.allowPrompts }.value
+              precondition(detached)
+              PermissionPromptContext.prompts.withValue(true) { precondition(SystemPermissions.allowPrompts) }
+              precondition(!SystemPermissions.allowPrompts)
+          }
+          precondition(SystemPermissions.allowPrompts)
+          await withTaskGroup(of: Bool.self) { group in
+              for i in 0..<100 {
+                  group.addTask {
+                      let expected = i % 2 == 0
+                      return await PermissionPromptContext.prompts.withValue(expected) {
+                          await Task.yield()
+                          let own = SystemPermissions.allowPrompts
+                          let child = await Task { await SystemPermissions.authorizedCheck() }.value
+                          return own == expected && child == expected
+                      }
+                  }
+              }
+              for await result in group { precondition(result) }
+          }
+          precondition(SystemPermissions.allowPrompts)
+          print("PASS prompt inheritance, detached independence, nested restoration, 100 concurrent contexts")
+          SWIFT
       - name: Build original Debug source (x86_64)
         run: |
           set -euo pipefail
