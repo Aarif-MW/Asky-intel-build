@@ -23,7 +23,14 @@ jobs:
           xcodebuild -version
           xcrun swift --version
           xcrun --sdk macosx --show-sdk-version
-          command -v xcodegen || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          if ! command -v xcodegen; then
+            XG="$RUNNER_TEMP/xcodegen.artifactbundle.zip"
+            curl --fail --location --retry 2 --max-time 120 'https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.artifactbundle.zip' -o "$XG"
+            echo "ff0f326038509375ba0406181d6c3c395250c0a451e0a4cf4e7f918a6ee27529  $XG" | shasum -a 256 -c -
+            unzip -q "$XG" -d "$RUNNER_TEMP/xcodegen"
+            echo "$RUNNER_TEMP/xcodegen/xcodegen.artifactbundle/xcodegen-2.49.1-macosx/bin" >> "$GITHUB_PATH"
+            rm "$XG"
+          fi
       - name: Apply one equivalent expression type-check compatibility patch
         run: |
           set -euo pipefail
@@ -86,6 +93,67 @@ jobs:
                                    rowCount += 1
                                    i += rowStep
                                }
+          PATCH
+          git diff --check
+          git diff --stat
+      - name: Apply explicit OAuth timeout result type compatibility patch
+        run: |
+          set -euo pipefail
+          git apply --check <<'PATCH'
+          --- a/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
+          @@ -78,7 +78,7 @@
+                   let token_endpoint_auth_methods_supported: [String]?
+               }
+           
+          -    private struct Client: Decodable {
+          +    private struct Client: Decodable, Sendable {
+                   let client_id: String
+                   let client_secret: String?
+                   let token_endpoint_auth_method: String?
+          @@ -269,9 +269,11 @@
+                   let verifier = try Self.random(), state = try Self.random()
+                   let callback = try OAuthLoopback(state: state, issuer: metadata.issuer)
+                   defer { callback.close() }
+          -        let (client, code, redirect, scope) = try await withTimeout(timeout) { [self] in
+          -            let redirect = try await callback.start()
+          -            let client = try await client(server, metadata: metadata, redirect: redirect)
+          +        // Make the generic timeout result and client method explicit for compiler inference.
+          +        let (client, code, redirect, scope): (Client, String, URL, String?) =
+          +            try await withTimeout(timeout) { [self] () async throws -> (Client, String, URL, String?) in
+          +            let redirect: URL = try await callback.start()
+          +            let client: Client = try await self.client(server, metadata: metadata, redirect: redirect)
+                       var params = ["response_type": "code", "client_id": client.client_id, "redirect_uri": redirect.absoluteString,
+                                     "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URL,
+                                     "code_challenge_method": "S256", "state": state, "resource": resource.absoluteString]
+          PATCH
+          git apply <<'PATCH'
+          --- a/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
+          +++ b/Packages/KulaCore/Sources/ToolService/ExternalMCPOAuth.swift
+          @@ -78,7 +78,7 @@
+                   let token_endpoint_auth_methods_supported: [String]?
+               }
+           
+          -    private struct Client: Decodable {
+          +    private struct Client: Decodable, Sendable {
+                   let client_id: String
+                   let client_secret: String?
+                   let token_endpoint_auth_method: String?
+          @@ -269,9 +269,11 @@
+                   let verifier = try Self.random(), state = try Self.random()
+                   let callback = try OAuthLoopback(state: state, issuer: metadata.issuer)
+                   defer { callback.close() }
+          -        let (client, code, redirect, scope) = try await withTimeout(timeout) { [self] in
+          -            let redirect = try await callback.start()
+          -            let client = try await client(server, metadata: metadata, redirect: redirect)
+          +        // Make the generic timeout result and client method explicit for compiler inference.
+          +        let (client, code, redirect, scope): (Client, String, URL, String?) =
+          +            try await withTimeout(timeout) { [self] () async throws -> (Client, String, URL, String?) in
+          +            let redirect: URL = try await callback.start()
+          +            let client: Client = try await self.client(server, metadata: metadata, redirect: redirect)
+                       var params = ["response_type": "code", "client_id": client.client_id, "redirect_uri": redirect.absoluteString,
+                                     "code_challenge": Data(SHA256.hash(data: Data(verifier.utf8))).base64URL,
+                                     "code_challenge_method": "S256", "state": state, "resource": resource.absoluteString]
           PATCH
           git diff --check
           git diff --stat
